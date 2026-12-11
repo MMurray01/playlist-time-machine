@@ -34,7 +34,10 @@ struct SaveToAppleMusicSheet: View {
                     )
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.done)
-                    .disabled(model.appleMusicSavePhase == .saving)
+                    .disabled(SubscriptionOfferFlow.blocksTitleEdit(
+                        saving: model.appleMusicSavePhase == .saving,
+                        offer: model.appleMusicOfferPhase
+                    ))
                     .onSubmit { model.commitTitle() }
                     .onChange(of: model.titleDraft) { value in
                         if value.count > 80 {
@@ -49,19 +52,32 @@ struct SaveToAppleMusicSheet: View {
                             .buttonStyle(SecondaryButtonStyle())
                     }
 
-                    if model.appleMusicSavePhase == .failed {
+                    if SubscriptionOfferFlow.acceptsOfferTap(
+                        failed: model.appleMusicSavePhase == .failed,
+                        offerReady: model.appleMusicOfferReady,
+                        offer: model.appleMusicOfferPhase
+                    ) {
+                        Button("See Apple Music subscription") {
+                            model.presentAppleMusicOffer()
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                    }
+                    if SubscriptionOfferFlow.acceptsRetry(
+                        failed: model.appleMusicSavePhase == .failed,
+                        offer: model.appleMusicOfferPhase
+                    ) {
                         if model.appleMusicOfferReady {
-                            Button("See Apple Music subscription") {
-                                playback.showOffer = true
-                            }
-                            .buttonStyle(PrimaryButtonStyle())
                             Button("Retry") { startSave() }
                                 .buttonStyle(SecondaryButtonStyle())
                         } else {
                             Button("Retry") { startSave() }
                                 .buttonStyle(PrimaryButtonStyle())
                         }
-                    } else if model.appleMusicSavePhase == .editing {
+                    }
+                    if SubscriptionOfferFlow.showsIdleSaveButton(
+                        editing: model.appleMusicSavePhase == .editing,
+                        offer: model.appleMusicOfferPhase
+                    ) {
                         Button("Save to Apple Music") { startSave() }
                             .buttonStyle(PrimaryButtonStyle(enabled: canSave))
                             .disabled(!canSave)
@@ -104,32 +120,53 @@ struct SaveToAppleMusicSheet: View {
 
     @ViewBuilder
     private var saveStatus: some View {
-        switch model.appleMusicSavePhase {
-        case .saving:
-            HStack(alignment: .center, spacing: 12) {
-                ProgressView()
-                    .accessibilityHidden(true)
-                Text(model.appleMusicSaveDetail)
-                    .font(.body.weight(.semibold))
-                    .foregroundColor(Theme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+        if model.appleMusicOfferPhase == .loading {
+            statusLine(LibrarySavePolicy.needsSubscriptionMessage, color: Theme.ink)
+            progressRow(SubscriptionOfferFlow.message(phase: .loading))
+        } else if SubscriptionOfferFlow.showsProgress(
+            saving: model.appleMusicSavePhase == .saving,
+            offer: model.appleMusicOfferPhase
+        ) {
+            progressRow(model.appleMusicSaveDetail)
+        } else {
+            switch model.appleMusicSavePhase {
+            case .saving:
+                EmptyView()
+            case .saved:
+                statusLine(
+                    model.appleMusicSaveIncomplete ? model.appleMusicSaveDetail : "Saved to Apple Music",
+                    color: Theme.ink
+                )
+            case .failed:
+                statusLine(
+                    model.playlistError ?? "Apple Music could not save the playlist.",
+                    color: model.appleMusicOfferReady ? Theme.ink : Theme.dangerInk
+                )
+            case .editing:
+                EmptyView()
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(model.appleMusicSaveDetail)
-            .accessibilityAddTraits(.updatesFrequently)
-        case .saved:
-            Text(model.appleMusicSaveIncomplete ? model.appleMusicSaveDetail : "Saved to Apple Music")
+        }
+    }
+
+    private func statusLine(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.body.weight(.semibold))
+            .foregroundColor(color)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func progressRow(_ text: String) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            ProgressView()
+                .accessibilityHidden(true)
+            Text(text)
                 .font(.body.weight(.semibold))
                 .foregroundColor(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
-        case .failed:
-            Text(model.playlistError ?? "Apple Music could not save the playlist.")
-                .font(.body.weight(.semibold))
-                .foregroundColor(Theme.dangerInk)
-                .fixedSize(horizontal: false, vertical: true)
-        case .editing:
-            EmptyView()
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(text)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 
     private var placeholder: String {
@@ -147,6 +184,7 @@ struct SaveToAppleMusicSheet: View {
     }
 
     private func close() {
+        model.abortSubscriptionOffer()
         model.showAppleMusicSave = false
     }
 }

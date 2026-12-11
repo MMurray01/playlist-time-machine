@@ -10,7 +10,23 @@ struct PlaylistTimeMachineApp: App {
             RootView()
                 .environmentObject(model)
                 .environmentObject(playback)
-                .musicSubscriptionOffer(isPresented: $playback.showOffer, options: playback.offerOptions)
+                .musicSubscriptionOffer(
+                    isPresented: $playback.showOffer,
+                    options: playback.offerOptions,
+                    onLoadCompletion: { error in
+                        // The system sheet appears only when this load finishes.
+                        // Until then the save sheet has to show its own progress.
+                        let opened = error == nil
+                        Task { @MainActor in
+                            model.noteSubscriptionOfferLoaded(opened)
+                        }
+                    }
+                )
+                .onChange(of: playback.showOffer) { presented in
+                    if presented == false {
+                        model.noteSubscriptionOfferDismissed()
+                    }
+                }
                 .onOpenURL { model.open(url: $0) }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                     guard let url = activity.webpageURL else { return }
