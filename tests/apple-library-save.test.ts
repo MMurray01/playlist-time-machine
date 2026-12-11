@@ -35,22 +35,34 @@ function staticStrings(source: string): Map<string, string> {
  */
 function loadPolicy(source: string) {
   const strings = [...staticStrings(source).entries()].sort((a, b) => b[0].length - a[0].length)
-  const names = ["decide", "blockMessage", "keepReturnedPlaylist", "stoppedEarly", "savedNote", "successToast"]
+  const names = [
+    "decide",
+    "blockMessage",
+    "keepReturnedPlaylist",
+    "stoppedEarly",
+    "savedNote",
+    "successToast",
+    "reduce",
+    "message",
+    "showsIdleSaveButton",
+    "showsProgress",
+    "blocksTitleEdit",
+    "acceptsOfferTap",
+    "acceptsRetry",
+  ]
   const parts = names.map((name) => {
     let body = extractBody(source, name)
     if (body.includes("canPlayCatalogContent") || body.includes("try?")) {
       throw new Error(`${name} still uses the playback gate or swallows the subscription read`)
     }
+    body = body.replaceAll("LibrarySavePolicy.", "")
     for (const [key, value] of strings) {
       body = body.replace(new RegExp(`\\b${key}\\b`, "g"), JSON.stringify(value))
     }
     body = body
       .replaceAll("== nil", "== null")
       .replaceAll("return nil", "return null")
-      .replaceAll("== .write", '=== "write"')
-      .replaceAll("== .needsSubscription", '=== "needsSubscription"')
-      .replaceAll("== .libraryUnavailable", '=== "libraryUnavailable"')
-      .replaceAll("== .checkFailed", '=== "checkFailed"')
+      .replace(/([=!])= \.([A-Za-z0-9_]+)/g, '$1== "$2"')
       .replace(/return \.([A-Za-z0-9_]+)/g, 'return "$1"')
       .replaceAll("== true", "=== true")
       .replaceAll("== false", "=== false")
@@ -58,7 +70,7 @@ function loadPolicy(source: string) {
       .replace(/if\s+([^{]+?)\s*\{/g, "if ($1) {")
     return `function ${name}(${parameters(source, name)}) {${body}}`
   })
-  const script = `${parts.join("\n")}; return { decide, blockMessage, keepReturnedPlaylist, stoppedEarly, savedNote, successToast }`
+  const script = `${parts.join("\n")}; return { decide, blockMessage, keepReturnedPlaylist, stoppedEarly, savedNote, successToast, reduce, message, showsIdleSaveButton, showsProgress, blocksTitleEdit, acceptsOfferTap, acceptsRetry }`
   let factory: () => {
     decide: (hasCloudLibraryEnabled: boolean | null, canBecomeSubscriber: boolean | null) => string
     blockMessage: (hasCloudLibraryEnabled: boolean | null, canBecomeSubscriber: boolean | null) => string | null
@@ -66,6 +78,13 @@ function loadPolicy(source: string) {
     stoppedEarly: (created: boolean, added: number, requested: number) => boolean
     savedNote: (count: number, requested: number, missingCount: number, incomplete: boolean) => string
     successToast: (incomplete: boolean) => string
+    reduce: (phase: string, event: string) => string
+    message: (phase: string) => string
+    showsIdleSaveButton: (editing: boolean, offer: string) => boolean
+    showsProgress: (saving: boolean, offer: string) => boolean
+    blocksTitleEdit: (saving: boolean, offer: string) => boolean
+    acceptsOfferTap: (failed: boolean, offerReady: boolean, offer: string) => boolean
+    acceptsRetry: (failed: boolean, offer: string) => boolean
   }
   try {
     factory = new Function(script) as typeof factory
@@ -79,6 +98,13 @@ function loadPolicy(source: string) {
     stoppedEarly: (created: boolean, added: number, requested: number) => boolean
     savedNote: (count: number, requested: number, missingCount: number, incomplete: boolean) => string
     successToast: (incomplete: boolean) => string
+    reduce: (phase: string, event: string) => string
+    message: (phase: string) => string
+    showsIdleSaveButton: (editing: boolean, offer: string) => boolean
+    showsProgress: (saving: boolean, offer: string) => boolean
+    blocksTitleEdit: (saving: boolean, offer: string) => boolean
+    acceptsOfferTap: (failed: boolean, offerReady: boolean, offer: string) => boolean
+    acceptsRetry: (failed: boolean, offer: string) => boolean
   }
 }
 
@@ -168,5 +194,78 @@ describe("Apple Music library save policy", () => {
     expect(offer).toContain("showOffer = false")
     expect(offer).not.toContain("showToast")
     expect(offer).not.toContain(".saved")
+  })
+
+  it("keeps the save sheet out of the idle state while the subscription offer loads", () => {
+    // The screen recording: Save stayed on screen with no spinner, then the
+    // "3 months free" sheet appeared. That load is invisible until it finishes,
+    // and the old recorder put the phase back to editing for the whole wait.
+    expect(policy.showsIdleSaveButton(true, "inactive")).toBe(true)
+    expect(policy.showsIdleSaveButton(true, "loading")).toBe(false)
+    expect(policy.showsProgress(false, "loading")).toBe(true)
+    expect(policy.showsProgress(true, "inactive")).toBe(true)
+    expect(policy.showsProgress(false, "inactive")).toBe(false)
+    expect(policy.blocksTitleEdit(false, "loading")).toBe(true)
+    expect(policy.blocksTitleEdit(false, "visible")).toBe(true)
+    expect(policy.blocksTitleEdit(false, "dismissed")).toBe(false)
+    expect(policy.acceptsOfferTap(true, true, "loading")).toBe(false)
+    expect(policy.acceptsOfferTap(true, true, "visible")).toBe(false)
+    expect(policy.acceptsRetry(true, "loading")).toBe(false)
+    expect(policy.acceptsRetry(true, "dismissed")).toBe(true)
+    expect(policy.acceptsOfferTap(true, true, "dismissed")).toBe(true)
+    expect(policy.acceptsOfferTap(true, true, "failed")).toBe(true)
+    expect(policy.acceptsOfferTap(false, true, "dismissed")).toBe(false)
+    expect(policy.showsIdleSaveButton(false, "dismissed")).toBe(false)
+
+    let phase = "inactive"
+    phase = policy.reduce(phase, "request")
+    expect(phase).toBe("loading")
+    expect(policy.reduce(phase, "request")).toBe("loading")
+    phase = policy.reduce(phase, "loaded")
+    expect(phase).toBe("visible")
+    phase = policy.reduce(phase, "presentationEnded")
+    expect(phase).toBe("dismissed")
+    expect(policy.message(phase)).toMatch(/Nothing was saved/)
+    expect(policy.message(phase)).not.toBe(policy.successToast(false))
+    expect(policy.message("loading")).toMatch(/Opening the Apple Music subscription offer/)
+    expect(policy.message("visible")).toMatch(/Nothing has been saved yet/)
+    expect(policy.message("failed")).toMatch(/Nothing was saved/)
+    expect(policy.message("failed")).not.toBe(policy.message("dismissed"))
+    expect(policy.message("inactive")).toBe("")
+
+    expect(policy.reduce("loading", "loadFailed")).toBe("failed")
+    expect(policy.reduce("loading", "presentationEnded")).toBe("failed")
+    expect(policy.reduce("failed", "presentationEnded")).toBe("failed")
+    expect(policy.reduce("failed", "loadFailed")).toBe("failed")
+    expect(policy.reduce("dismissed", "request")).toBe("loading")
+    expect(policy.reduce("visible", "request")).toBe("visible")
+
+    const sheet = readFileSync("ios/PlaylistTimeMachine/SaveToAppleMusicSheet.swift", "utf8")
+    const app = readFileSync("ios/PlaylistTimeMachine/PlaylistTimeMachineApp.swift", "utf8")
+    const model = readFileSync("ios/PlaylistTimeMachine/AppModel.swift", "utf8")
+    expect(sheet).toContain("SubscriptionOfferFlow.showsIdleSaveButton")
+    expect(sheet).toContain("SubscriptionOfferFlow.showsProgress")
+    expect(sheet).toContain("model.presentAppleMusicOffer()")
+    expect(sheet).not.toContain("playback.showOffer = true")
+    expect(sheet).toContain("model.abortSubscriptionOffer()")
+    const playlist = readFileSync("ios/PlaylistTimeMachine/PlaylistView.swift", "utf8")
+    expect(playlist).toContain("onDismiss:")
+    expect(playlist).toContain("model.abortSubscriptionOffer()")
+    expect(app).toContain("onLoadCompletion")
+    expect(app).toContain("noteSubscriptionOfferLoaded")
+    expect(app).toContain("noteSubscriptionOfferDismissed")
+
+    const begin = model.slice(model.indexOf("func beginAppleMusicSave"), model.indexOf("func presentAppleMusicOffer"))
+    expect(begin.indexOf("await Task.yield()")).toBeLessThan(begin.indexOf("LibrarySaver.access"))
+    expect(begin.indexOf("appleMusicSavePhase = .saving")).toBeLessThan(begin.indexOf("await Task.yield()"))
+    const dismissed = model.slice(model.indexOf("func noteSubscriptionOfferDismissed"), model.indexOf("func abortSubscriptionOffer"))
+    expect(dismissed).toContain("presentationEnded")
+    expect(dismissed).not.toContain(".editing")
+    const settle = model.slice(
+      model.indexOf("private func settleSubscriptionOffer"),
+      model.indexOf("private func markAppleMusicSaving"),
+    )
+    expect(settle).toContain("appleMusicSavePhase = .failed")
+    expect(settle).not.toContain("appleMusicSavePhase = .editing")
   })
 })

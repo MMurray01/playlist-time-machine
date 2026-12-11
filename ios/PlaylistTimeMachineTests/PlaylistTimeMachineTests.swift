@@ -205,6 +205,48 @@ final class PlaylistTimeMachineTests: XCTestCase {
         XCTAssertNotEqual(LibrarySavePolicy.checkingLabel, LibrarySavePolicy.savingLabel)
     }
 
+    func testSubscriptionOfferDoesNotLeaveTheSaveButtonIdle() {
+        XCTAssertTrue(SubscriptionOfferFlow.showsIdleSaveButton(editing: true, offer: .inactive))
+        XCTAssertFalse(SubscriptionOfferFlow.showsIdleSaveButton(editing: true, offer: .loading))
+        XCTAssertTrue(SubscriptionOfferFlow.showsProgress(saving: false, offer: .loading))
+        XCTAssertTrue(SubscriptionOfferFlow.showsProgress(saving: true, offer: .inactive))
+        XCTAssertFalse(SubscriptionOfferFlow.showsProgress(saving: false, offer: .inactive))
+        XCTAssertFalse(SubscriptionOfferFlow.showsProgress(saving: false, offer: .visible))
+        XCTAssertTrue(SubscriptionOfferFlow.blocksTitleEdit(saving: false, offer: .loading))
+        XCTAssertFalse(SubscriptionOfferFlow.blocksTitleEdit(saving: false, offer: .dismissed))
+        XCTAssertFalse(SubscriptionOfferFlow.acceptsOfferTap(failed: true, offerReady: true, offer: .loading))
+        XCTAssertFalse(SubscriptionOfferFlow.acceptsRetry(failed: true, offer: .loading))
+        XCTAssertTrue(SubscriptionOfferFlow.acceptsRetry(failed: true, offer: .dismissed))
+        XCTAssertTrue(SubscriptionOfferFlow.acceptsOfferTap(failed: true, offerReady: true, offer: .dismissed))
+        XCTAssertTrue(SubscriptionOfferFlow.acceptsOfferTap(failed: true, offerReady: true, offer: .failed))
+        XCTAssertFalse(SubscriptionOfferFlow.acceptsOfferTap(failed: false, offerReady: true, offer: .dismissed))
+        XCTAssertFalse(SubscriptionOfferFlow.showsIdleSaveButton(editing: false, offer: .dismissed))
+
+        var phase = SubscriptionOfferPhase.inactive
+        phase = SubscriptionOfferFlow.reduce(phase: phase, event: .request)
+        XCTAssertEqual(phase, .loading)
+        XCTAssertEqual(SubscriptionOfferFlow.reduce(phase: phase, event: .request), .loading)
+        phase = SubscriptionOfferFlow.reduce(phase: phase, event: .loaded)
+        XCTAssertEqual(phase, .visible)
+        phase = SubscriptionOfferFlow.reduce(phase: phase, event: .presentationEnded)
+        XCTAssertEqual(phase, .dismissed)
+        XCTAssertTrue(SubscriptionOfferFlow.message(phase: phase).contains("Nothing was saved"))
+        XCTAssertNotEqual(SubscriptionOfferFlow.message(phase: phase), LibrarySavePolicy.savedToast)
+        XCTAssertTrue(SubscriptionOfferFlow.message(phase: .loading).contains("Opening the Apple Music subscription offer"))
+        XCTAssertTrue(SubscriptionOfferFlow.message(phase: .visible).contains("Nothing has been saved yet"))
+        XCTAssertNotEqual(
+            SubscriptionOfferFlow.message(phase: .failed),
+            SubscriptionOfferFlow.message(phase: .dismissed)
+        )
+        XCTAssertEqual(SubscriptionOfferFlow.message(phase: .inactive), "")
+        XCTAssertEqual(SubscriptionOfferFlow.reduce(phase: .loading, event: .loadFailed), .failed)
+        XCTAssertEqual(SubscriptionOfferFlow.reduce(phase: .loading, event: .presentationEnded), .failed)
+        XCTAssertEqual(SubscriptionOfferFlow.reduce(phase: .failed, event: .presentationEnded), .failed)
+        XCTAssertEqual(SubscriptionOfferFlow.reduce(phase: .failed, event: .loadFailed), .failed)
+        XCTAssertEqual(SubscriptionOfferFlow.reduce(phase: .dismissed, event: .request), .loading)
+        XCTAssertEqual(SubscriptionOfferFlow.reduce(phase: .visible, event: .request), .visible)
+    }
+
     func testStaleSaveDoesNotClaimTheNextPlaylist() {
         let idle = AppleMusicSaveTrack.noTask
         let first = AppleMusicSaveTrack.begin(taskTicket: idle, generation: 1)

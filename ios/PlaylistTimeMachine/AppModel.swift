@@ -27,6 +27,7 @@ final class AppModel: ObservableObject {
     @Published var appleMusicSaveDetail = ""
     @Published var appleMusicSaveIncomplete = false
     @Published var appleMusicOfferReady = false
+    @Published var appleMusicOfferPhase: SubscriptionOfferPhase = .inactive
     @Published var artworkImage: UIImage?
     @Published var showCollage = false
     @Published var showAppleMusicSave = false
@@ -189,6 +190,10 @@ final class AppModel: ObservableObject {
         appleMusicSavePhase = .saving
         appleMusicSaveDetail = LibrarySavePolicy.checkingLabel
         appleMusicOfferReady = false
+        // Drop any offer before the dismiss callback can run, or it would
+        // write the subscription explanation over this new attempt.
+        appleMusicOfferPhase = .inactive
+        playback.showOffer = false
         playlistError = nil
         showMusicSettings = false
         dismissSavedPrompt()
@@ -206,22 +211,99 @@ final class AppModel: ObservableObject {
         // that view, and this write has to keep running after the X is tapped.
         // Leaving the playlist drops this reference and ignores the result.
         // The task itself is not cancelled.
-        appleMusicSaveTask = Task.detached { [weak self] in
-            guard let self else { return }
-            let access = await LibrarySaver.access(songID: songID)
-            switch access {
-            case .allowed:
-                await self.markAppleMusicSaving(ticket: ticket)
-                let outcome = await LibrarySaver.save(hits: hits, name: name, description: description)
-                await self.recordAppleMusicSave(outcome, ticket: ticket)
-            case .needsOffer(let id):
-                await self.recordAppleMusicSave(.needsOffer(songID: id), ticket: ticket)
-            case .notAuthorized:
-                await self.recordAppleMusicSave(.notAuthorized, ticket: ticket)
-            case .failed(let message):
-                await self.recordAppleMusicSave(.failed(message), ticket: ticket)
+        // Yield first. MusicAuthorization and MusicSubscription.current can take
+        // the main thread before SwiftUI draws, so the Save button would sit
+        // unchanged until the subscription offer finally appeared.
+        Task { @MainActor in
+            await Task.yield()
+            guard AppleMusicSaveTrack.isCurrent(taskTicket: self.appleMusicSaveTicket, ticket: ticket, generation: self.generation) else { return }
+            self.appleMusicSaveTask = Task.detached { [weak self] in
+                guard let self else { return }
+                let access = await LibrarySaver.access(songID: songID)
+                switch access {
+                case .allowed:
+                    await self.markAppleMusicSaving(ticket: ticket)
+                    let outcome = await LibrarySaver.save(hits: hits, name: name, description: description)
+                    await self.recordAppleMusicSave(outcome, ticket: ticket)
+                case .needsOffer(let id):
+                    await self.recordAppleMusicSave(.needsOffer(songID: id), ticket: ticket)
+                case .notAuthorized:
+                    await self.recordAppleMusicSave(.notAuthorized, ticket: ticket)
+                case .failed(let message):
+                    await self.recordAppleMusicSave(.failed(message), ticket: ticket)
+                }
             }
         }
+    }
+
+    /// Shows the Apple Music offer only after the sheet is already in a loading state.
+    func presentAppleMusicOffer() {
+        guard SubscriptionOfferFlow.acceptsOfferTap(
+            failed: appleMusicSavePhase == .failed,
+            offerReady: appleMusicOfferReady,
+            offer: appleMusicOfferPhase
+        ) else { return }
+        let next = SubscriptionOfferFlow.reduce(phase: appleMusicOfferPhase, event: .request)
+        guard next == .loading else { return }
+        appleMusicOfferPhase = .loading
+        isWorking = true
+        let label = SubscriptionOfferFlow.message(phase: .loading)
+        appleMusicSaveDetail = label
+        playlistError = LibrarySavePolicy.needsSubscriptionMessage
+        var songID: String?
+        if let playback = savePlayback {
+            songID = playback.offerSongID
+        }
+        savePlayback?.prepareSubscriptionOffer(songID: songID, message: .addMusic)
+        savePlayback?.showOffer = true
+        UIAccessibility.post(notification: .announcement, argument: label)
+    }
+
+    func noteSubscriptionOfferLoaded(_ success: Bool) {
+        let event: SubscriptionOfferEvent = success ? .loaded : .loadFailed
+        let next = SubscriptionOfferFlow.reduce(phase: appleMusicOfferPhase, event: event)
+        if success {
+            guard next == .visible, appleMusicOfferPhase == .loading else { return }
+            appleMusicOfferPhase = .visible
+            appleMusicSavePhase = .failed
+            appleMusicOfferReady = true
+            appleMusicSaveDetail = SubscriptionOfferFlow.message(phase: .visible)
+            playlistError = LibrarySavePolicy.needsSubscriptionMessage
+            UIAccessibility.post(notification: .announcement, argument: appleMusicSaveDetail)
+            return
+        }
+        guard appleMusicOfferPhase == .loading || appleMusicOfferPhase == .visible else { return }
+        appleMusicOfferPhase = next
+        settleSubscriptionOffer(message: SubscriptionOfferFlow.message(phase: .failed))
+    }
+
+    func noteSubscriptionOfferDismissed() {
+        let next = SubscriptionOfferFlow.reduce(phase: appleMusicOfferPhase, event: .presentationEnded)
+        guard next != appleMusicOfferPhase else { return }
+        appleMusicOfferPhase = next
+        settleSubscriptionOffer(message: SubscriptionOfferFlow.message(phase: next))
+    }
+
+    /// Stops an offer that has not been accepted. Closing the save sheet calls this
+    /// so the upsell cannot appear later with no explanation on screen.
+    func abortSubscriptionOffer() {
+        guard appleMusicOfferPhase == .loading || appleMusicOfferPhase == .visible else { return }
+        appleMusicOfferPhase = .inactive
+        savePlayback?.showOffer = false
+        if appleMusicOfferReady {
+            settleSubscriptionOffer(message: LibrarySavePolicy.needsSubscriptionMessage)
+        }
+    }
+
+    private func settleSubscriptionOffer(message: String) {
+        appleMusicSavePhase = .failed
+        appleMusicOfferReady = true
+        isWorking = false
+        showMusicSettings = false
+        playlistError = message
+        appleMusicSaveDetail = message
+        status = ""
+        UIAccessibility.post(notification: .announcement, argument: message)
     }
 
     private func markAppleMusicSaving(ticket: Int) {
@@ -236,6 +318,7 @@ final class AppModel: ObservableObject {
         appleMusicSaveTicket = AppleMusicSaveTrack.nextTaskTicket(taskTicket: held, ticket: ticket, generation: generation)
         isWorking = false
         appleMusicSaveTask = nil
+        appleMusicOfferPhase = .inactive
         let playback = savePlayback
         switch outcome {
         case .saved(let count, let requested, let url, let missing, let incomplete):
@@ -257,8 +340,7 @@ final class AppModel: ObservableObject {
             UIAccessibility.post(notification: .announcement, argument: savedNote)
             scheduleSavedPromptDismissal()
         case .needsOffer(let songID):
-            playback?.offerSongID = songID
-            playback?.offerMessage = .addMusic
+            playback?.prepareSubscriptionOffer(songID: songID, message: .addMusic)
             playback?.showOffer = false
             appleMusicOfferReady = true
             playlistError = LibrarySavePolicy.needsSubscriptionMessage
@@ -358,6 +440,10 @@ final class AppModel: ObservableObject {
         guard PlaylistSaveChrome.clearsSaveChrome(replacedDocument: true) else { return }
         appleMusicSaveIncomplete = PlaylistSaveChrome.kept(value: appleMusicSaveIncomplete, replacedDocument: true)
         appleMusicOfferReady = PlaylistSaveChrome.kept(value: appleMusicOfferReady, replacedDocument: true)
+        // Inactive before the binding drops, so the dismiss callback does not
+        // write the subscription explanation onto the next playlist.
+        appleMusicOfferPhase = .inactive
+        savePlayback?.showOffer = false
         appleMusicSavePhase = .editing
         appleMusicSaveDetail = ""
         showMusicSettings = false

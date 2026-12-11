@@ -67,7 +67,12 @@ struct PlaylistView: View {
                 playlistDock
             }
         }
-        .sheet(isPresented: $model.showAppleMusicSave) {
+        .sheet(isPresented: $model.showAppleMusicSave, onDismiss: {
+            // A later sheet can already be open when this dismiss animation ends.
+            if model.showAppleMusicSave == false {
+                model.abortSubscriptionOffer()
+            }
+        }) {
             SaveToAppleMusicSheet()
         }
     }

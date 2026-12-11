@@ -14,19 +14,23 @@ final class PlaybackController: ObservableObject {
     @Published var showOffer = false
     @Published var offerSongID: String?
     @Published var offerMessage: MusicSubscriptionOffer.MessageIdentifier = .playMusic
+    /// Stored once per presentation. Rebuilding this in `body` restarts the offer load.
+    @Published var offerOptions = MusicSubscriptionOffer.Options()
 
     private var songs: [ApiHit] = []
     private var previewPlayer: AVPlayer?
     private var previewObserver: NSObjectProtocol?
     private let player = ApplicationMusicPlayer.shared
 
-    var offerOptions: MusicSubscriptionOffer.Options {
+    func prepareSubscriptionOffer(songID: String?, message: MusicSubscriptionOffer.MessageIdentifier) {
         var options = MusicSubscriptionOffer.Options()
-        options.messageIdentifier = offerMessage
-        if let offerSongID {
-            options.itemID = MusicItemID(rawValue: offerSongID)
+        options.messageIdentifier = message
+        if let songID {
+            options.itemID = MusicItemID(rawValue: songID)
         }
-        return options
+        offerSongID = songID
+        offerMessage = message
+        offerOptions = options
     }
 
     func replace(songs: [ApiHit]) {
