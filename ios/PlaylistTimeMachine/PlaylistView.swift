@@ -3,6 +3,7 @@ import SwiftUI
 struct PlaylistView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var playback: PlaybackController
+    @State private var viewport = CGSize.zero
 
     var body: some View {
         ScrollView {
@@ -39,11 +40,17 @@ struct PlaylistView: View {
             }
         }
         .background(Theme.paper.ignoresSafeArea())
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: ViewportSizeKey.self, value: proxy.size)
+            }
+        }
+        .onPreferenceChange(ViewportSizeKey.self) { viewport = $0 }
         .navigationTitle(model.document.map { "Class of \(YearWindow.digits($0.playlist.graduationYear))" } ?? "Playlist")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
-                Button("Year") {
+                Button("Year", systemImage: "calendar") {
                     playback.stop()
                     model.backToYear()
                 }
@@ -75,6 +82,8 @@ struct PlaylistView: View {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFit()
+                        .frame(maxWidth: .infinity)
+                        .frame(maxHeight: AdaptiveLayout.collageMaxHeight(viewportHeight: viewport.height))
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -90,7 +99,10 @@ struct PlaylistView: View {
                         .padding()
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 220)
+                .frame(height: AdaptiveLayout.collagePlaceholderHeight(
+                    containerWidth: viewport.width,
+                    viewportHeight: viewport.height
+                ))
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         }
@@ -198,6 +210,8 @@ struct PlaylistView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
+        .frame(maxWidth: AdaptiveLayout.dockMaxWidth(containerWidth: viewport.width == 0 ? 560 : viewport.width))
+        .frame(maxWidth: .infinity)
     }
 
     private func dockItem(
@@ -302,6 +316,7 @@ private struct YearSection: View {
 private struct CoverFlowRow: View {
     let hits: [ApiHit]
     let onSelect: (ApiHit) -> Void
+    @State private var side: CGFloat = 148
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -311,7 +326,7 @@ private struct CoverFlowRow: View {
                         onSelect(hit)
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            CoverThumb(hit: hit, side: 148)
+                            CoverThumb(hit: hit, side: side)
                             Text(hit.title)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundColor(Theme.ink)
@@ -322,13 +337,22 @@ private struct CoverFlowRow: View {
                                 .foregroundColor(Theme.inkSoft)
                                 .lineLimit(1)
                         }
-                        .frame(width: 148, alignment: .leading)
+                        .frame(width: side, alignment: .leading)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(hit.title) by \(hit.artist)")
                 }
             }
             .padding(.vertical, 4)
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: ContainerWidthKey.self, value: proxy.size.width)
+            }
+        }
+        .onPreferenceChange(ContainerWidthKey.self) { width in
+            let next = AdaptiveLayout.coverFlowSide(containerWidth: width)
+            if next != side { side = next }
         }
     }
 }
@@ -377,7 +401,7 @@ private struct CoverThumb: View {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let image):
-                        image.resizable().scaledToFill()
+                        image.resizable().scaledToFit()
                     default:
                         fallback
                     }
@@ -387,6 +411,7 @@ private struct CoverThumb: View {
             }
         }
         .frame(width: side, height: side)
+        .background(Theme.cover)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityHidden(true)
     }

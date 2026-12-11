@@ -77,7 +77,11 @@ final class ScreenshotTests: XCTestCase {
     private func loadConfig() -> ShotConfig {
         let fallback = ShotConfig(
             directory: "/tmp/ptm-screenshots",
-            sizes: [(1320, 2868), (1290, 2796), (1260, 2736)]
+            sizes: [
+                (1320, 2868), (1290, 2796), (1260, 2736),
+                (1398, 2034), (2034, 1398), (2007, 2853), (2853, 2007),
+                (2064, 2752), (2048, 2732),
+            ]
         )
         let url = URL(fileURLWithPath: "/tmp/ptm-shot-config.json")
         guard let data = try? Data(contentsOf: url),

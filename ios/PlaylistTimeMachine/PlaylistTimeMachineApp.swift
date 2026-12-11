@@ -33,9 +33,9 @@ struct RootView: View {
                     YearPickerView()
                 }
             }
-        }
-        .safeAreaInset(edge: .bottom) {
-            TransportBar()
+            .safeAreaInset(edge: .bottom) {
+                TransportBar()
+            }
         }
         .sheet(item: $model.selectedHit) { hit in
             SongDetailView(hit: hit)

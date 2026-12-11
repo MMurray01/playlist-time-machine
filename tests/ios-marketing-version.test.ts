@@ -28,10 +28,10 @@ function archivedShortVersion(projectSource: string, plist: string): string {
 }
 
 describe("iOS marketing version", () => {
-  it("ships 1.0.1 through the archive plist", () => {
+  it("ships 1.0.2 through the archive plist", () => {
     const versions = marketingVersions(project)
-    expect(versions).toEqual(["1.0.1", "1.0.1"])
-    expect(archivedShortVersion(project, info)).toBe("1.0.1")
+    expect(versions).toEqual(["1.0.2", "1.0.2"])
+    expect(archivedShortVersion(project, info)).toBe("1.0.2")
     expect(archivedShortVersion(project, info)).not.toBe("1.0")
   })
 

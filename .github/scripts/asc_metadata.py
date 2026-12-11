@@ -89,7 +89,10 @@ SCREENSHOT_SLOTS = (
         "folder": "iphone-duo",
         "label": "iPhone Duo",
         "types": ("APP_IPHONE_DUO",),
-        "sizes": {(1398, 2034), (2007, 2853)},
+        # Portrait is what the simulator boots into when folded (outer) and
+        # after one rotation when open (inner). Landscape is the open pose
+        # before that rotation. Apple accepts both.
+        "sizes": {(1398, 2034), (2034, 1398), (2007, 2853), (2853, 2007)},
     },
     {
         "folder": "ipad-13",
