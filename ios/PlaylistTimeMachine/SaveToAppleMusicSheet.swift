@@ -91,18 +91,14 @@ struct SaveToAppleMusicSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        close()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.body.weight(.semibold))
-                            .foregroundColor(Theme.ink)
-                    }
-                    .accessibilityLabel("Close")
+                    Button("Close", systemImage: "xmark", action: close)
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(Theme.ink)
                 }
             }
         }
         .presentationDetents([.medium, .large])
+        .modifier(SheetScrollsInside())
         .onAppear {
             snapshot = model.titleDraft
             if model.appleMusicSaveIncomplete {

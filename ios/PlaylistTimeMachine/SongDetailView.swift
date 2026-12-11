@@ -65,25 +65,42 @@ struct SongDetailView: View {
         }
         .background(Theme.paper.ignoresSafeArea())
         .presentationDetents([.large])
+        .modifier(SheetScrollsInside())
         .onDisappear { playback.stop() }
     }
 
-    @ViewBuilder
+    /// 440 point cover only when the column is wide enough for it (unfolded
+    /// Duo and iPad). Phone and outer-display columns keep the 320 point cover.
     private var cover: some View {
+        ViewThatFits(in: .horizontal) {
+            fittedCover(side: 440)
+                .frame(minWidth: 520)
+            fittedCover(side: 320)
+            fittedCover(side: 240)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
+    }
+
+    private func fittedCover(side: CGFloat) -> some View {
+        coverImage
+            .frame(width: side, height: side)
+            .background(Theme.cover)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var coverImage: some View {
         let raw = hit.catalog?.artworkLargeUrl ?? hit.catalog?.artworkUrl
         if let raw, let url = URL(string: raw), url.scheme == "https" {
             AsyncImage(url: url) { phase in
                 switch phase {
                 case .success(let image):
-                    image.resizable().scaledToFill()
+                    image.resizable().scaledToFit()
                 default:
                     monogram
                 }
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 320)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .accessibilityHidden(true)
         } else {
             monogram
         }
@@ -96,10 +113,6 @@ struct SongDetailView: View {
                 .font(.system(size: 64, weight: .semibold))
                 .foregroundColor(Theme.ink)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 320)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .accessibilityHidden(true)
     }
 }
 
@@ -146,6 +159,8 @@ struct TransportBar: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
             .background(.regularMaterial)
             .foregroundColor(Theme.ink)
         }

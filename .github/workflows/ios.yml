@@ -14,19 +14,20 @@ on:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26
+      - name: Select Xcode 27.1
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.6.app
+          sudo xcode-select -s /Applications/Xcode_27.1.app
           xcodebuild -version
           xcodebuild -showsdks
           sdk="$(xcodebuild -showsdks | awk '$NF ~ /^iphoneos/ {print $NF}' | tail -1)"
           echo "Selected iOS SDK: ${sdk}"
+          # The iOS 27.1 SDK is what lets the app fill the iPhone Duo inner display.
           case "${sdk}" in
-            iphoneos26*|iphoneos2[7-9]*|iphoneos[3-9][0-9]*) ;;
-            *) echo "The simulator build must use the iOS 26 SDK or later."; exit 1 ;;
+            iphoneos27.[1-9]*|iphoneos2[8-9]*|iphoneos[3-9][0-9]*) ;;
+            *) echo "iPhone Duo full-display layout requires the iOS 27.1 SDK or later."; exit 1 ;;
           esac
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -51,15 +52,26 @@ jobs:
           import json, subprocess, sys
           raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
           devices = json.loads(raw)["devices"]
+          found = []
           for runtime, rows in devices.items():
               if "iOS" not in runtime:
                   continue
               for device in rows:
-                  name = device.get("name", "")
-                  if device.get("isAvailable") and name.startswith("iPhone"):
-                      print(f"platform=iOS Simulator,id={device['udid']}")
-                      sys.exit(0)
-          sys.exit("no iPhone simulator")
+                  name = device.get("name") or ""
+                  if not device.get("isAvailable") or "iPhone" not in name:
+                      continue
+                  # The iOS 27.1 runtime on this image lists iPhone Duo only.
+                  # Unit tests prefer a current non-Duo iPhone, then Duo.
+                  duo = "Duo" in name
+                  found.append((0 if not duo else 1, runtime, name, device["udid"]))
+          if not found:
+              sys.exit("no iPhone simulator")
+          non_duo = [item for item in found if item[0] == 0]
+          pool = non_duo or found
+          pool.sort(key=lambda item: item[1], reverse=True)
+          _, runtime, name, udid = pool[0]
+          print(f"Using {name} on {runtime}", file=sys.stderr)
+          print(f"platform=iOS Simulator,id={udid}")
           PY
           )"
           xcodebuild test \

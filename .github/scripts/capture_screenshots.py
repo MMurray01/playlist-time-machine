@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,9 +30,12 @@ SLOTS = (
     {
         "folder": "iphone-duo",
         "label": "iPhone Duo",
-        "sizes": ("2007x2853", "1398x2034"),
+        # Apple's App Store sizes. Outer display is 1398x2034. Inner display
+        # is 2007x2853. The iOS 27.1 simulator opens the inner display in
+        # landscape, so the swapped sizes are accepted too.
+        "sizes": ("1398x2034", "2034x1398", "2007x2853", "2853x2007"),
         "exact": ("iPhone Duo",),
-        "contains": ("Duo", "iPhone Air"),
+        "contains": ("Duo",),
     },
     {
         "folder": "ipad-13",
@@ -97,12 +101,215 @@ def candidates(devices: list[dict], slot: dict) -> list[dict]:
     return matched
 
 
-def measure(udid: str, probe: Path) -> str:
+DUO_SIZE_PREFERENCE = ("2007x2853", "2853x2007", "1398x2034", "2034x1398")
+DUO_DISPLAYS = ("primary", "primary-1", "1", "3")
+
+
+def version_tuple(name: str) -> tuple[int, ...]:
+    stem = name.removeprefix("Xcode_").removesuffix(".app")
+    parts: list[int] = []
+    for piece in stem.split("."):
+        if piece.isdigit():
+            parts.append(int(piece))
+        else:
+            break
+    return tuple(parts)
+
+
+def xcode_supports_duo(path: Path) -> bool:
+    parts = version_tuple(path.name)
+    if len(parts) >= 2:
+        return parts >= (27, 1)
+    return len(parts) == 1 and parts[0] >= 28
+
+
+def runtime_parts(runtime: str) -> tuple[int, ...]:
+    numbers: list[int] = []
+    current = ""
+    for char in runtime:
+        if char.isdigit():
+            current += char
+        elif current:
+            numbers.append(int(current))
+            current = ""
+    if current:
+        numbers.append(int(current))
+    return tuple(numbers)
+
+
+def runtime_has_duo(runtime: str) -> bool:
+    parts = runtime_parts(runtime)
+    if len(parts) >= 2:
+        return (parts[0], parts[1]) >= (27, 1)
+    return len(parts) == 1 and parts[0] >= 28
+
+
+def duo_kind(token: str) -> str:
+    width, _, height = token.partition("x")
+    if not width.isdigit() or not height.isdigit():
+        return "other"
+    short, long = sorted((int(width), int(height)))
+    if (short, long) == (1398, 2034):
+        return "outer"
+    if (short, long) == (2007, 2853):
+        return "inner"
+    return "other"
+
+
+def paeth(left: int, up: int, up_left: int) -> int:
+    estimate = left + up - up_left
+    left_distance = abs(estimate - left)
+    up_distance = abs(estimate - up)
+    up_left_distance = abs(estimate - up_left)
+    if left_distance <= up_distance and left_distance <= up_left_distance:
+        return left
+    if up_distance <= up_left_distance:
+        return up
+    return up_left
+
+
+def unfilter(filter_type: int, current: bytearray, prior: bytearray, channels: int) -> bool:
+    if filter_type == 0:
+        return True
+    if filter_type not in (1, 2, 3, 4):
+        return False
+    for index in range(len(current)):
+        left = current[index - channels] if index >= channels else 0
+        up = prior[index]
+        up_left = prior[index - channels] if index >= channels else 0
+        if filter_type == 1:
+            predictor = left
+        elif filter_type == 2:
+            predictor = up
+        elif filter_type == 3:
+            predictor = (left + up) // 2
+        else:
+            predictor = paeth(left, up, up_left)
+        current[index] = (current[index] + predictor) & 255
+    return True
+
+
+def png_samples(path: Path) -> list[tuple[int, int, int]] | None:
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos = 8
+    width = height = None
+    bit_depth = color_type = interlace = None
+    idat = bytearray()
+    while pos + 12 <= len(data):
+        length = int.from_bytes(data[pos : pos + 4], "big")
+        kind = data[pos + 4 : pos + 8]
+        chunk = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if kind == b"IHDR" and len(chunk) >= 13:
+            width = int.from_bytes(chunk[0:4], "big")
+            height = int.from_bytes(chunk[4:8], "big")
+            bit_depth = chunk[8]
+            color_type = chunk[9]
+            interlace = chunk[12]
+        elif kind == b"IDAT":
+            idat.extend(chunk)
+        elif kind == b"IEND":
+            break
+    if not width or not height or bit_depth != 8 or interlace != 0 or color_type not in (2, 6):
+        return None
+    channels = 3 if color_type == 2 else 4
+    try:
+        raw = zlib.decompress(bytes(idat))
+    except zlib.error:
+        return None
+    stride = width * channels
+    samples: list[tuple[int, int, int]] = []
+    prior = bytearray(stride)
+    offset = 0
+    row_step = max(1, height // 24)
+    column_step = max(1, width // 24)
+    for row in range(height):
+        if offset + 1 + stride > len(raw):
+            return None
+        filter_type = raw[offset]
+        offset += 1
+        current = bytearray(raw[offset : offset + stride])
+        offset += stride
+        if not unfilter(filter_type, current, prior, channels):
+            return None
+        if row % row_step == 0:
+            for column in range(0, width, column_step):
+                index = column * channels
+                samples.append((current[index], current[index + 1], current[index + 2]))
+        prior = current
+    return samples
+
+
+def is_blank_png(path: Path) -> bool:
+    samples = png_samples(path)
+    if not samples:
+        return False
+    dark = sum(1 for red, green, blue in samples if red < 12 and green < 12 and blue < 12)
+    return dark / len(samples) > 0.98
+
+
+def boot(udid: str) -> None:
     subprocess.run(["xcrun", "simctl", "boot", udid], check=False)
     run(["xcrun", "simctl", "bootstatus", udid, "-b"])
-    run(["xcrun", "simctl", "io", udid, "screenshot", str(probe)])
+
+
+def screenshot_size(udid: str, probe: Path, display: str | None = None) -> str:
+    command = ["xcrun", "simctl", "io", udid, "screenshot"]
+    if display is not None:
+        command.append(f"--display={display}")
+    command.append(str(probe))
+    run(command)
     width, height = png_size(probe)
     return f"{width}x{height}"
+
+
+def measure_duo(udid: str, probe: Path, accepted: set[str]) -> str:
+    found: list[str] = []
+    for display in DUO_DISPLAYS:
+        path = probe.with_name(f"ptm-probe-{display}.png")
+        result = subprocess.run(
+            ["xcrun", "simctl", "io", udid, "screenshot", f"--display={display}", str(path)],
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        if result.returncode != 0 or not path.is_file():
+            detail = (result.stderr or result.stdout or "").strip()
+            print(f"display {display} unavailable{(': ' + detail) if detail else ''}")
+            continue
+        width, height = png_size(path)
+        token = f"{width}x{height}"
+        blank = is_blank_png(path)
+        print(f"display {display} is {token}{', blank' if blank else ''}")
+        if token in accepted and not blank:
+            found.append(token)
+    if not found:
+        token = screenshot_size(udid, probe)
+        print(f"default screenshot is {token}")
+        return token
+    chosen = next((token for token in DUO_SIZE_PREFERENCE if token in found), found[0])
+    live = sorted({duo_kind(token) for token in found})
+    print(f"iPhone Duo live display size is {chosen} ({', '.join(live)}).")
+    if "outer" not in live:
+        print(
+            "Outer display 1398x2034 was not live. simctl cannot fold the device. "
+            "In Device Hub, press Closed, then capture again."
+        )
+    if "inner" not in live:
+        print(
+            "Inner display 2007x2853 was not live. simctl cannot open the device. "
+            "In Device Hub, press Open, rotate to portrait if the shot is landscape, then capture again."
+        )
+    return chosen
+
+
+def measure(udid: str, probe: Path, slot: dict) -> str:
+    boot(udid)
+    if slot["folder"] == "iphone-duo":
+        return measure_duo(udid, probe, set(slot["sizes"]))
+    return screenshot_size(udid, probe)
 
 
 def shutdown(udid: str) -> None:
@@ -111,6 +318,12 @@ def shutdown(udid: str) -> None:
 
 def choose(devices: list[dict], slot: dict, probe: Path) -> tuple[dict, str] | None:
     pool = candidates(devices, slot)
+    if slot["folder"] == "iphone-duo":
+        modern = [device for device in pool if runtime_has_duo(device["runtime"])]
+        if modern:
+            pool = modern
+        else:
+            print("No iOS 27.1 or later iPhone Duo runtime. Probing every Duo name match.")
     if not pool:
         names = sorted({device["name"] for device in devices})
         print(f"No simulator name matched {slot['label']}. Installed: {', '.join(names)}")
@@ -119,7 +332,7 @@ def choose(devices: list[dict], slot: dict, probe: Path) -> tuple[dict, str] | N
     for device in pool:
         print(f"Probing {device['name']} ({device['udid']}) for {slot['label']}")
         try:
-            size = measure(device["udid"], probe)
+            size = measure(device["udid"], probe, slot)
         except subprocess.CalledProcessError as error:
             print(f"{device['name']} could not take a screenshot: {error}")
             shutdown(device["udid"])
@@ -196,12 +409,16 @@ def maybe_select_newer_xcode(devices: list[dict]) -> list[dict]:
     names = " ".join(device["name"] for device in devices)
     if "Duo" in names:
         return devices
-    apps = sorted(Path("/Applications").glob("Xcode_*.app"))
     current = subprocess.check_output(["xcode-select", "-p"], text=True).strip()
-    newer = [app for app in apps if str(app) not in current]
-    if not newer:
+    apps = [
+        app
+        for app in Path("/Applications").glob("Xcode_*.app")
+        if xcode_supports_duo(app) and str(app) not in current
+    ]
+    apps.sort(key=lambda app: version_tuple(app.name))
+    if not apps:
         return devices
-    chosen = newer[-1]
+    chosen = apps[-1]
     print(f"Current Xcode has no iPhone Duo simulator. Trying {chosen}")
     switched = subprocess.run(["sudo", "xcode-select", "-s", str(chosen)], check=False)
     if switched.returncode != 0:

@@ -178,6 +178,8 @@ describe("iOS API contract", () => {
     expect(metadata).toContain("APP_IPAD_PRO_3GEN_129")
     expect(metadata).toContain("APP_IPHONE_67")
     expect(metadata).toContain("(1398, 2034)")
+    expect(metadata).toContain("(2007, 2853)")
+    expect(metadata).toContain("(2853, 2007)")
     expect(metadata).toContain("(2064, 2752)")
     expect(metadata.toLowerCase()).not.toContain("billboard")
     expect(project).toContain("DEVELOPMENT_TEAM: WS2R3SYV4W")

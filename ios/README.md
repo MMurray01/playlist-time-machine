@@ -2,7 +2,9 @@
 
 SwiftUI and MusicKit app for iOS 16 and later. It reads playlists from `GET /api/playlist` and creates share links with `POST /api/share`, so the Apple Music server key stays on the website.
 
-The Xcode project is generated from `project.yml`. Signing uses team `WS2R3SYV4W`.
+The Xcode project is generated from `project.yml`. Signing uses team `WS2R3SYV4W`. There is one iPhone and iPad target. iPhone Duo uses that same target.
+
+Build with Xcode 27.1 or later. The iOS 27.1 SDK is what lets this app fill the Duo inner display. The deployment target stays iOS 16. GitHub Actions selects `/Applications/Xcode_27.1.app` on the `xcode-27` runner.
 
 ## Open it
 
