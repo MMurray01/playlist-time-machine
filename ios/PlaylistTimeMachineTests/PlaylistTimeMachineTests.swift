@@ -273,6 +273,28 @@ final class PlaylistTimeMachineTests: XCTestCase {
         await fulfillment(of: [finished], timeout: 2)
         XCTAssertEqual(result.survived, true)
     }
+
+    func testAdaptiveLayoutFitsBothDuoDisplays() {
+        // iPhone and the folded 5.4 inch outer display (about 466 points wide).
+        XCTAssertEqual(AdaptiveLayout.coverFlowSide(containerWidth: 390), 148)
+        XCTAssertEqual(AdaptiveLayout.coverFlowSide(containerWidth: 466), 148)
+        XCTAssertEqual(AdaptiveLayout.songCoverSide(contentWidth: 350), 320)
+        XCTAssertEqual(AdaptiveLayout.songCoverSide(contentWidth: 418), 320)
+        XCTAssertEqual(AdaptiveLayout.collagePlaceholderHeight(containerWidth: 390, viewportHeight: 700), 220)
+        XCTAssertEqual(AdaptiveLayout.dockMaxWidth(containerWidth: 390), 390)
+
+        // Unfolded inner display: about 951 by 669, or 669 by 951 after rotation.
+        XCTAssertEqual(AdaptiveLayout.coverFlowSide(containerWidth: 669), 168)
+        XCTAssertEqual(AdaptiveLayout.coverFlowSide(containerWidth: 951), 188)
+        XCTAssertEqual(AdaptiveLayout.songCoverSide(contentWidth: 640), 440)
+        XCTAssertEqual(AdaptiveLayout.dockMaxWidth(containerWidth: 951), 560)
+        XCTAssertLessThanOrEqual(AdaptiveLayout.collageMaxHeight(viewportHeight: 669), 500)
+        XCTAssertGreaterThan(AdaptiveLayout.collageMaxHeight(viewportHeight: 844), 560)
+        XCTAssertEqual(AdaptiveLayout.collagePlaceholderHeight(containerWidth: 951, viewportHeight: 669), 320)
+
+        // A phone-width square collage is not clamped on a tall phone.
+        XCTAssertGreaterThan(AdaptiveLayout.collageMaxHeight(viewportHeight: 844), 350)
+    }
 }
 
 private final class SaveSurvival: @unchecked Sendable {

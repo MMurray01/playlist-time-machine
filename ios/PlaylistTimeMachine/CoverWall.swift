@@ -32,12 +32,13 @@ struct CoverWall: View {
                             AsyncImage(url: urls[index]) { phase in
                                 switch phase {
                                 case .success(let image):
-                                    image.resizable().scaledToFill()
+                                    image.resizable().scaledToFit()
                                 default:
                                     Theme.cover
                                 }
                             }
                             .frame(width: side, height: side)
+                            .background(Theme.cover)
                             .clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
